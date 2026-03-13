@@ -2,9 +2,13 @@ version: "3.8"
 
 services:
   mediabot:
-    build: .
+    image: python:3.11-slim
     container_name: mediabot
     restart: unless-stopped
+    working_dir: /app
+    command: sh -c "pip install --no-cache-dir -r requirements.txt && python bot.py"
+    volumes:
+      - /mnt/storage/Ssorage-share/my_app/mediabot:/app
     environment:
       # --- REQUIRED ---
       - TELEGRAM_TOKEN=your_telegram_bot_token_here
@@ -20,3 +24,7 @@ services:
       # --- GUESTS: comma-separated IDs of people allowed to make requests ---
       # Example: 111111111,222222222,333333333
       - GUEST_USER_IDS=1557315433
+
+      # --- SEERR (optional): enables approve/decline buttons for Seerr requests ---
+      - SEERR_URL=http://192.168.68.52:30357
+      - SEERR_API_KEY=MTc3MzMxMzY2MDI1MmUyM2QwZjU4LWVlZWQtNDZlMC05MjY3LWEwMWQ5YWI5ZjdmMQ==

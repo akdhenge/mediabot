@@ -8,6 +8,7 @@ from telegram.ext import (
 )
 from services.radarr import RadarrService
 from services.sonarr import SonarrService
+from services.seerr import SeerrService
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -26,9 +27,14 @@ ALL_ALLOWED_IDS = GUEST_USER_IDS | {ADMIN_USER_ID}
 radarr = RadarrService(url=os.environ["RADARR_URL"], api_key=os.environ["RADARR_API_KEY"])
 sonarr = SonarrService(url=os.environ["SONARR_URL"], api_key=os.environ["SONARR_API_KEY"])
 
+_seerr_url = os.environ.get("SEERR_URL", "")
+_seerr_key = os.environ.get("SEERR_API_KEY", "")
+seerr = SeerrService(url=_seerr_url, api_key=_seerr_key) if _seerr_url and _seerr_key else None
+
 user_sessions = {}
 pending_approvals = {}
 request_counter = 0
+notified_seerr_ids: set[int] = set()
 
 
 def is_allowed(user_id): return user_id in ALL_ALLOWED_IDS
@@ -242,6 +248,72 @@ async def button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return
 
+    if data.startswith("seerr_approve_"):
+        if not is_admin(uid): return
+        seerr_req_id = int(data[len("seerr_approve_"):])
+        notified_seerr_ids.discard(seerr_req_id)
+        if seerr and seerr.approve_request(seerr_req_id):
+            await query.edit_message_text(f"✅ Seerr request #{seerr_req_id} approved!", parse_mode="Markdown")
+        else:
+            await query.edit_message_text(f"⚠️ Could not approve request #{seerr_req_id}. Already handled?")
+        return
+
+    if data.startswith("seerr_decline_"):
+        if not is_admin(uid): return
+        seerr_req_id = int(data[len("seerr_decline_"):])
+        notified_seerr_ids.discard(seerr_req_id)
+        if seerr and seerr.decline_request(seerr_req_id):
+            await query.edit_message_text(f"❌ Seerr request #{seerr_req_id} declined.", parse_mode="Markdown")
+        else:
+            await query.edit_message_text(f"⚠️ Could not decline request #{seerr_req_id}. Already handled?")
+        return
+
+
+async def poll_seerr(context: ContextTypes.DEFAULT_TYPE):
+    if not seerr:
+        return
+    pending = seerr.get_pending_requests()
+    current_ids = {r["id"] for r in pending}
+
+    # Clear IDs that are no longer pending
+    notified_seerr_ids.intersection_update(current_ids)
+
+    for req in pending:
+        req_id = req["id"]
+        if req_id in notified_seerr_ids:
+            continue
+
+        media = req.get("media", {})
+        media_type = req.get("type", "movie")
+        requester = req.get("requestedBy", {}).get("displayName", "Unknown")
+        emoji = "🎬" if media_type == "movie" else "📺"
+
+        # Fetch title from Seerr media details
+        tmdb_id = media.get("tmdbId")
+        details = seerr.get_media_details(tmdb_id, media_type) if tmdb_id else {}
+        title = details.get("title") or details.get("name") or f"Request #{req_id}"
+        year = details.get("releaseDate", details.get("firstAirDate", ""))[:4]
+        year_str = f" ({year})" if year else ""
+
+        overview = details.get("overview", "")
+        overview_text = f"\n\n{overview[:300]}..." if overview else ""
+        type_label = "Movie" if media_type == "movie" else "TV Series"
+
+        notified_seerr_ids.add(req_id)
+        await context.bot.send_message(
+            chat_id=ADMIN_USER_ID,
+            text=(
+                f"📬 *New Seerr Request from {requester}*\n\n"
+                f"{emoji} *{title}*{year_str}\n"
+                f"_{type_label}_{overview_text}"
+            ),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("✅ Approve", callback_data=f"seerr_approve_{req_id}"),
+                InlineKeyboardButton("❌ Decline", callback_data=f"seerr_decline_{req_id}"),
+            ]]),
+            parse_mode="Markdown",
+        )
+
 
 async def status(update, context):
     if not is_allowed(update.effective_user.id): return
@@ -270,6 +342,9 @@ def main():
     app.add_handler(CommandHandler("pending", pending_cmd))
     app.add_handler(CallbackQueryHandler(button_callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+    if seerr:
+        app.job_queue.run_repeating(poll_seerr, interval=60, first=10)
+        logger.info("Seerr polling enabled (every 60s)")
     logger.info("Bot is running...")
     app.run_polling()
 
