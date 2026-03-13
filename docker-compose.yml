@@ -1,0 +1,22 @@
+version: "3.8"
+
+services:
+  mediabot:
+    build: .
+    container_name: mediabot
+    restart: unless-stopped
+    environment:
+      # --- REQUIRED ---
+      - TELEGRAM_TOKEN=your_telegram_bot_token_here
+      - RADARR_URL=http://your-radarr-ip:7878
+      - RADARR_API_KEY=your_radarr_api_key
+      - SONARR_URL=http://your-sonarr-ip:8989
+      - SONARR_API_KEY=your_sonarr_api_key
+
+      # --- YOUR Telegram user ID (you = admin, bypasses approval, gets approve/deny buttons) ---
+      # Get it by messaging @userinfobot on Telegram
+      - ADMIN_USER_ID=2018381947
+
+      # --- GUESTS: comma-separated IDs of people allowed to make requests ---
+      # Example: 111111111,222222222,333333333
+      - GUEST_USER_IDS=1557315433
